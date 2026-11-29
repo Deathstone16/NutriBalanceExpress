@@ -11,6 +11,7 @@ export interface PacienteRegistro {
   antecedentes: string | null;
   alergias: string | null;
   medicacion: string | null;
+  activo: boolean;
   creadoEn: Date;
   actualizadoEn: Date;
 }
@@ -27,6 +28,7 @@ export function presentarPaciente(paciente: PacienteRegistro) {
     background: paciente.antecedentes,
     allergies: paciente.alergias,
     medication: paciente.medicacion,
+    active: paciente.activo,
     createdAt: paciente.creadoEn.toISOString(),
     updatedAt: paciente.actualizadoEn.toISOString(),
   };

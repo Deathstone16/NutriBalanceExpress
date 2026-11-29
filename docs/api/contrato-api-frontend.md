@@ -4,6 +4,10 @@ Versión 1.0 - 16/10/2026
 
 Este documento define los endpoints y los datos intercambiados entre frontend y backend del MVP académico.
 
+El contrato OpenAPI reúne el inventario verificable de rutas, sus requisitos de acceso y los esquemas de solicitud y respuesta. [OpenAPI de NutriTurnos](openapi.json)
+
+El consultorio de las operaciones profesionales se deriva de la sesión. Las rutas públicas de agenda y confirmación mantienen el consultorio inicial. La API incorpora anamnesis, antecedentes familiares, registro de mediciones y su evolución por paciente. [Anamnesis y antecedentes](../../specs/001-ficha-clinica/contracts/historia.md) · [Mediciones](../../specs/002-mediciones-evolucion/contracts/mediciones.md)
+
 **URL base:** `/api/v1`  
 **Formato:** JSON.  
 **Identificadores:** strings UUID generados por el backend.  

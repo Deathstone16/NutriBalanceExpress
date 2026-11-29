@@ -1,0 +1,32 @@
+// Add coberturas CoberturaPaciente[] and movimientos MovimientoCobranza[] to Paciente.
+model CoberturaPaciente {
+  id String @id @default(uuid()) @db.Uuid
+  pacienteId String @map("patient_id") @db.Uuid
+  tipo String @map("type") @db.VarChar(20)
+  obraSocial String? @map("provider") @db.VarChar(160)
+  plan String? @db.VarChar(160)
+  afiliado String? @map("member_number") @db.VarChar(100)
+  creadoEn DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  paciente Paciente @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  @@index([pacienteId, creadoEn, id])
+  @@map("patient_coverages")
+}
+
+model MovimientoCobranza {
+  id String @id @default(uuid()) @db.Uuid
+  pacienteId String @map("patient_id") @db.Uuid
+  tipo String @map("type") @db.VarChar(20)
+  importeMinor Int @map("amount_minor")
+  moneda String @default("ARS") @map("currency") @db.VarChar(3)
+  concepto String @map("description") @db.VarChar(500)
+  operacionId String @map("operation_id") @db.Uuid
+  huella String @map("fingerprint") @db.VarChar(64)
+  revierteId String? @unique @map("reverses_id") @db.Uuid
+  creadoEn DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  paciente Paciente @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  revierte MovimientoCobranza? @relation("ReversionCobranza", fields: [revierteId], references: [id], onDelete: Restrict)
+  reversion MovimientoCobranza? @relation("ReversionCobranza")
+  @@unique([pacienteId, operacionId])
+  @@index([pacienteId, creadoEn, id])
+  @@map("billing_movements")
+}

@@ -1,0 +1,579 @@
+{
+  "info": {
+    "name": "NutriBalance Express - API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Contrato académico. Usar solo datos ficticios. 1) Completar email/password localmente. 2) Ejecutar Obtener CSRF, Login y luego los módulos. Postman conserva la cookie y los scripts guardan CSRF e IDs. baseUrl no lleva /api/v1 ni barra final. URL pública configurada por el usuario; cambiar a http://localhost:3000 para pruebas locales. No compartir ni exportar secretos reales. Crear consulta usa fecha actual y no vincula turno futuro; el vínculo opcional solo es válido cuando el turno ya empezó. No se ejecutó esta colección dentro de Postman."
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://outreach-cingular-hist-mold.trycloudflare.com",
+      "type": "string"
+    },
+    {
+      "key": "email",
+      "value": "nutri@example.test",
+      "type": "string"
+    },
+    {
+      "key": "password",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "csrfToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "patientId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "appointmentId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fechaTurno",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "inicioTurno",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fechaConsulta",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const fechaArgentina = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());",
+          "// Se usa formatToParts para no depender del orden de fecha del runtime.",
+          "const partes = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());",
+          "const obtener = tipo => partes.find(parte => parte.type === tipo).value;",
+          "const hoy = `${obtener('year')}-${obtener('month')}-${obtener('day')}`;",
+          "pm.collectionVariables.set('fechaConsulta', hoy);",
+          "if (!pm.collectionVariables.get('fechaTurno')) {",
+          " const siguiente = new Date(`${hoy}T12:00:00Z`);",
+          " do { siguiente.setUTCDate(siguiente.getUTCDate()+1); } while ([0,6].includes(siguiente.getUTCDay()));",
+          " pm.collectionVariables.set('fechaTurno', siguiente.toISOString().slice(0,10));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 - Salud de API y base de datos",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/health",
+        "description": "Debe devolver {status: ok}. No necesita sesión."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "01 - Autenticación",
+      "item": [
+        {
+          "name": "1 - Obtener CSRF",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/csrf",
+            "description": "Ejecutar primero. Conserva la cookie del dominio en el jar de Postman."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  " const datos = pm.response.json();",
+                  " pm.collectionVariables.set('csrfToken', datos.csrfToken);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 - Login profesional",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "Completar password en Variables con SEED_PROFESSIONAL_PASSWORD de backend/.env. El login rota la cookie y el CSRF.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const clave = pm.variables.get('password');",
+                  "if (!clave) throw new Error('Completá password localmente en Variables antes de iniciar sesión.');",
+                  "pm.request.body.update(JSON.stringify({email:pm.variables.get('email'),password:clave}));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  " const datos = pm.response.json();",
+                  " pm.collectionVariables.set('csrfToken', datos.csrfToken);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 - Consultar sesión",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/me",
+            "description": "401 indica cookie ausente o sesión vencida. No usar Authorization Bearer."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  " const datos = pm.response.json();",
+                  " pm.collectionVariables.set('csrfToken', datos.csrfToken);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 - Pacientes",
+      "item": [
+        {
+          "name": "1 - Crear paciente ficticio",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/patients",
+            "description": "Guarda patientId automáticamente. Cada ejecución crea una ficha nueva.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Paciente\",\n  \"lastName\": \"Prueba Postman\",\n  \"phone\": \"+5493624000000\",\n  \"birthDate\": \"1995-05-20\",\n  \"email\": \"postman@example.test\",\n  \"background\": \"Datos ficticios para probar\",\n  \"allergies\": null,\n  \"medication\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  " const datos = pm.response.json();",
+                  " pm.collectionVariables.set('patientId', datos.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 - Listar pacientes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/patients?q=Postman&page=1&pageSize=20",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 - Obtener ficha",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/patients/{{patientId}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 - Editar paciente",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/patients/{{patientId}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"+5493624000001\",\n  \"allergies\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 - Turnos",
+      "item": [
+        {
+          "name": "1 - Consultar disponibilidad",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/availability?date={{fechaTurno}}",
+            "description": "Público. La primera ejecución elige mañana hábil. Podés cambiar fechaTurno en Variables, dentro de 60 días."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  " const datos = pm.response.json();",
+                  " pm.test('Hay un horario disponible', () => pm.expect(datos.slots.length).to.be.above(0));",
+                  " if (datos.slots.length) pm.collectionVariables.set('inicioTurno', datos.slots[0].startsAt);",
+                  " else pm.collectionVariables.unset('inicioTurno');",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 - Solicitar turno",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointment-requests",
+            "description": "Requiere cookie y CSRF, aunque sea público. Horario ocupado: 409; volver a consultar disponibilidad.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"contactName\": \"Paciente Prueba Postman\",\n  \"contactPhone\": \"+5493624000000\",\n  \"contactEmail\": \"postman@example.test\",\n  \"startsAt\": \"{{inicioTurno}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('inicioTurno')) throw new Error('Consultá disponibilidad antes de solicitar un turno.');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  " const datos = pm.response.json();",
+                  " pm.collectionVariables.set('appointmentId', datos.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 - Listar agenda",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/appointments?from={{fechaTurno}}&to={{fechaTurno}}&page=1&pageSize=20",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 - Obtener turno",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/appointments/{{appointmentId}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5 - Confirmar vinculando paciente",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments/{{appointmentId}}",
+            "description": "Para cancelar, cambiar body a {\"status\":\"cancelled\"}. Para marcar atendido, {\"status\":\"attended\"}. No hay reprogramación directa.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"confirmed\",\n  \"patientId\": \"{{patientId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 - Consultas e historia clínica",
+      "item": [
+        {
+          "name": "1 - Registrar consulta sin turno",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/patients/{{patientId}}/consultations",
+            "description": "Se registra con fecha de hoy y sin vínculo al turno futuro. Para vincular, enviar appointmentId de turno confirmado del mismo paciente, iniciado y del mismo día. No crea cálculos clínicos.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date\": \"{{fechaConsulta}}\",\n  \"reason\": \"Consulta ficticia de prueba\",\n  \"objective\": \"Probar el historial\",\n  \"observations\": null,\n  \"weightKg\": 72.5,\n  \"heightCm\": 168,\n  \"waistCm\": null,\n  \"instructions\": \"Indicaciones ficticias\",\n  \"appointmentId\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 - Consultar historial",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/patients/{{patientId}}/consultations?page=1&pageSize=20",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 - Cerrar sesión",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/logout",
+        "description": "Ejecutar al terminar. Respuesta sin cuerpo; después volver a Obtener CSRF para reiniciar."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -15,13 +15,41 @@ enum EstadoTurno {
   cancelled
 }
 
+enum ModalidadComercial {
+  subscription
+  license
+}
+
+model Consultorio {
+  id           String     @id @default(uuid()) @db.Uuid
+  nombre       String     @map("name") @db.VarChar(100)
+  suspendidoEn DateTime?  @map("suspended_at") @db.Timestamptz(3)
+  accesoHeredado Boolean  @default(true) @map("legacy_access")
+  operacionAltaId String? @unique @map("creation_operation_id") @db.Uuid
+  huellaAlta String? @map("creation_fingerprint") @db.VarChar(64)
+  usuarios     Usuario[]
+  pacientes    Paciente[]
+  turnos       Turno[]
+  licencias    Licencia[]
+  invitaciones InvitacionProfesional[]
+  configuracion ConfiguracionConsultorio?
+  preferenciasModulo PreferenciaModulo[]
+  @@map("clinics")
+}
+
 model Usuario {
   id             String   @id @default(uuid()) @db.Uuid
   correo         String   @unique @map("email") @db.VarChar(254)
   nombreVisible  String   @map("display_name") @db.VarChar(100)
   claveHash      String   @map("password_hash")
   rol            String   @default("professional") @map("role")
+  suspendidoEn   DateTime? @map("suspended_at") @db.Timestamptz(3)
+  versionSesion  Int      @default(0) @map("session_version")
+  totpUltimoPaso Int?     @map("last_totp_step")
+  consultorioId  String   @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("clinic_id") @db.Uuid
   creadoEn       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  consultorio    Consultorio @relation(fields: [consultorioId], references: [id], onDelete: Restrict)
+  perfilProfesional PerfilProfesional?
   @@map("users")
 }
 
@@ -33,27 +61,125 @@ model Sesion {
   @@map("sessions")
 }
 
+model ConfiguracionConsultorio {
+  consultorioId String @id @map("clinic_id") @db.Uuid
+  zonaHoraria String @default("America/Argentina/Buenos_Aires") @map("time_zone") @db.VarChar(100)
+  direccion String? @map("address") @db.VarChar(300)
+  enlaceSalaOnline String? @map("online_room_url") @db.VarChar(2000)
+  modalidades String[] @default(["in_person", "online"]) @map("modalities")
+  duracionBaseMinutos Int @default(30) @map("default_duration_minutes")
+  franjas Json @map("weekly_slots")
+  version Int @default(1)
+  actualizadoEn DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  consultorio Consultorio @relation(fields: [consultorioId], references: [id], onDelete: Restrict)
+  @@map("clinic_settings")
+}
+
+model PerfilProfesional {
+  usuarioId String @id @map("user_id") @db.Uuid
+  especialidad String? @map("specialty") @db.VarChar(120)
+  matriculas String[] @default([]) @map("registrations")
+  fotoUrl String? @map("photo_url") @db.VarChar(2000)
+  version Int @default(1)
+  actualizadoEn DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Restrict)
+  @@map("professional_profiles")
+}
+
+model PreferenciaModulo {
+  consultorioId String @map("clinic_id") @db.Uuid
+  modulo String @db.VarChar(40)
+  habilitado Boolean @default(true) @map("enabled")
+  consultorio Consultorio @relation(fields: [consultorioId], references: [id], onDelete: Restrict)
+  @@id([consultorioId, modulo])
+  @@map("module_preferences")
+}
+
 model Paciente {
   id              String    @id @default(uuid()) @db.Uuid
+  consultorioId   String    @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("clinic_id") @db.Uuid
   nombre          String    @map("first_name") @db.VarChar(80)
   apellido        String    @map("last_name") @db.VarChar(80)
   telefono        String    @map("phone") @db.VarChar(30)
-  documento       String?   @unique @map("document_number") @db.VarChar(9)
+  documento       String?   @map("document_number") @db.VarChar(9)
+  activo          Boolean   @default(true) @map("active")
   fechaNacimiento DateTime? @map("birth_date") @db.Date
   correo          String?   @map("email") @db.VarChar(254)
   antecedentes    String?   @map("background")
   alergias        String?   @map("allergies")
   medicacion      String?   @map("medication")
+  diagnosticoNutricional String? @map("nutritional_diagnosis")
+  patologias      String?   @map("pathologies")
+  intolerancias   String?   @map("intolerances")
+  recordatorioAlimentario24h String? @map("food_recall_24h")
+  versionClinica  Int       @default(1) @map("clinical_version")
   creadoEn        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   actualizadoEn   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   turnos          Turno[]
   consultas       Consulta[]
-  @@index([apellido, nombre, id])
+  consultorio     Consultorio @relation(fields: [consultorioId], references: [id], onDelete: Restrict)
+  antecedentesFamiliares AntecedenteFamiliar[]
+  mediciones      Medicion[]
+  objetivosSeguimiento ObjetivoSeguimiento[]
+  interpretacionMedicion InterpretacionMedicion?
+  episodiosGestacionales EpisodioGestacional[]
+  coberturas      CoberturaPaciente[]
+  movimientos     MovimientoCobranza[]
+  @@unique([consultorioId, documento])
+  @@unique([id, consultorioId])
+  @@index([consultorioId, apellido, nombre, id])
+  @@index([consultorioId, activo])
   @@map("patients")
+}
+
+model CoberturaPaciente {
+  id          String    @id @default(uuid()) @db.Uuid
+  pacienteId  String    @map("patient_id") @db.Uuid
+  tipo        String    @map("type") @db.VarChar(20)
+  obraSocial  String?   @map("provider") @db.VarChar(160)
+  plan        String?   @db.VarChar(160)
+  afiliado    String?   @map("member_number") @db.VarChar(100)
+  creadoEn    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  paciente    Paciente  @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  @@index([pacienteId, creadoEn, id])
+  @@map("patient_coverages")
+}
+
+model MovimientoCobranza {
+  id          String    @id @default(uuid()) @db.Uuid
+  pacienteId  String    @map("patient_id") @db.Uuid
+  tipo        String    @map("type") @db.VarChar(20)
+  importeMinor Int     @map("amount_minor")
+  moneda      String    @default("ARS") @map("currency") @db.VarChar(3)
+  concepto    String    @map("description") @db.VarChar(500)
+  operacionId String    @map("operation_id") @db.Uuid
+  huella      String    @map("fingerprint") @db.VarChar(64)
+  revierteId  String?   @unique @map("reverses_id") @db.Uuid
+  creadoEn    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  paciente    Paciente  @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  revierte    MovimientoCobranza? @relation("ReversionCobranza", fields: [revierteId], references: [id], onDelete: Restrict)
+  reversion   MovimientoCobranza? @relation("ReversionCobranza")
+  @@unique([pacienteId, operacionId])
+  @@index([pacienteId, creadoEn, id])
+  @@map("billing_movements")
+}
+
+model AntecedenteFamiliar {
+  id            String    @id @default(uuid()) @db.Uuid
+  pacienteId    String    @map("patient_id") @db.Uuid
+  descripcion   String    @map("description") @db.VarChar(500)
+  parentesco    String?   @map("relationship") @db.VarChar(80)
+  archivadoEn   DateTime? @map("archived_at") @db.Timestamptz(3)
+  creadoEn      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  actualizadoEn DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  paciente      Paciente  @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  @@index([pacienteId, archivadoEn, creadoEn, id])
+  @@map("family_history")
 }
 
 model Turno {
   id               String      @id @default(uuid()) @db.Uuid
+  consultorioId    String      @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("clinic_id") @db.Uuid
   pacienteId       String?     @map("patient_id") @db.Uuid
   nombreContacto   String      @map("contact_name") @db.VarChar(160)
   telefonoContacto String      @map("contact_phone") @db.VarChar(30)
@@ -67,9 +193,10 @@ model Turno {
   estado           EstadoTurno @default(pending) @map("status")
   creadoEn         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   actualizadoEn    DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  paciente         Paciente?   @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  paciente         Paciente?   @relation(fields: [pacienteId, consultorioId], references: [id, consultorioId], onDelete: Restrict)
+  consultorio      Consultorio @relation(fields: [consultorioId], references: [id], onDelete: Restrict)
   consulta         Consulta?
-  @@index([inicio, id])
+  @@index([consultorioId, inicio, id])
   @@map("appointments")
 }
 
@@ -81,6 +208,8 @@ model Consulta {
   motivo         String   @map("reason") @db.VarChar(500)
   objetivo       String?  @map("objective") @db.VarChar(1000)
   observaciones  String?  @map("observations")
+  notaPrivada    String?  @map("private_note")
+  notaPrivadaActualizadaEn DateTime? @map("private_note_updated_at") @db.Timestamptz(3)
   pesoKg         Decimal? @map("weight_kg") @db.Decimal(5,2)
   alturaCm       Decimal? @map("height_cm") @db.Decimal(5,2)
   cinturaCm      Decimal? @map("waist_cm") @db.Decimal(5,2)
@@ -89,6 +218,169 @@ model Consulta {
   actualizadoEn  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   paciente       Paciente @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
   turno          Turno?   @relation(fields: [turnoId], references: [id], onDelete: Restrict)
+  medicion       Medicion?
+  @@unique([id, pacienteId])
   @@index([pacienteId, fecha, creadoEn, id])
   @@map("consultations")
+}
+
+model Medicion {
+  id                 String    @id @default(uuid()) @db.Uuid
+  pacienteId         String    @map("patient_id") @db.Uuid
+  consultaId         String?   @map("consultation_id") @db.Uuid
+  registradoEn       DateTime  @map("recorded_at") @db.Timestamptz(3)
+  pesoKg             Decimal?  @map("weight_kg") @db.Decimal(5, 2)
+  alturaCm           Decimal?  @map("height_cm") @db.Decimal(5, 2)
+  cinturaCm          Decimal?  @map("waist_cm") @db.Decimal(5, 2)
+  grasaCorporalPct    Decimal?  @map("body_fat_pct") @db.Decimal(5, 2)
+  masaMuscularPct     Decimal?  @map("muscle_mass_pct") @db.Decimal(5, 2)
+  grasaVisceralNivel  Decimal?  @map("visceral_fat_level") @db.Decimal(6, 2)
+  grasaVisceralEscala String?   @map("visceral_fat_scale") @db.VarChar(80)
+  creadoEn           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  actualizadoEn      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  paciente           Paciente  @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  consulta           Consulta? @relation(fields: [consultaId, pacienteId], references: [id, pacienteId], onDelete: Restrict)
+  controlesGestacionales ControlGestacional?
+  @@unique([consultaId, pacienteId])
+  @@index([pacienteId, registradoEn, id])
+  @@map("measurements")
+}
+
+model EpisodioGestacional {
+  id              String    @id @default(uuid()) @db.Uuid
+  pacienteId      String    @map("patient_id") @db.Uuid
+  fechaReferencia DateTime? @map("reference_date") @db.Date
+  cerradoEn       DateTime? @map("closed_at") @db.Date
+  version         Int       @default(1)
+  historial       Json      @default("[]")
+  creadoEn        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  actualizadoEn   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  paciente        Paciente  @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  controles       ControlGestacional[]
+  @@unique([id, pacienteId])
+  @@index([pacienteId, creadoEn, id])
+  @@map("gestational_episodes")
+}
+
+model ControlGestacional {
+  id             String   @id @default(uuid()) @db.Uuid
+  episodioId     String   @map("episode_id") @db.Uuid
+  medicionId     String   @unique @map("measurement_id") @db.Uuid
+  datosOriginales Json    @map("original_data")
+  resultados     Json     @default("[]") @map("results")
+  creadoEn       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  episodio       EpisodioGestacional @relation(fields: [episodioId], references: [id], onDelete: Restrict)
+  medicion       Medicion @relation(fields: [medicionId], references: [id], onDelete: Restrict)
+  @@index([episodioId, creadoEn, id])
+  @@map("gestational_controls")
+}
+
+model ObjetivoSeguimiento {
+  id            String    @id @default(uuid()) @db.Uuid
+  pacienteId    String    @map("patient_id") @db.Uuid
+  descripcion   String    @map("description") @db.VarChar(1000)
+  visibilidad   String    @default("private") @map("visibility")
+  archivadoEn   DateTime? @map("archived_at") @db.Timestamptz(3)
+  creadoEn      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  actualizadoEn DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  paciente      Paciente  @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  @@index([pacienteId, creadoEn, id])
+  @@map("follow_up_goals")
+}
+
+model InterpretacionMedicion {
+  pacienteId    String   @id @map("patient_id") @db.Uuid
+  autorId       String   @map("author_id") @db.Uuid
+  texto         String?  @map("text")
+  version       Int      @default(1)
+  actualizadoEn DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  paciente      Paciente @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  @@map("measurement_interpretations")
+}
+
+model EventoAuditoria {
+  id            String   @id @default(uuid()) @db.Uuid
+  actorId       String   @map("actor_id") @db.Uuid
+  consultorioId String?  @map("clinic_id") @db.Uuid
+  accion        String   @map("action") @db.VarChar(80)
+  recurso       String   @map("resource") @db.VarChar(80)
+  recursoId     String?  @map("resource_id") @db.Uuid
+  motivo        String?  @map("reason") @db.VarChar(500)
+  detalles      Json?    @map("details")
+  creadoEn      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  @@index([consultorioId, creadoEn, id])
+  @@map("audit_events")
+}
+
+model InvitacionProfesional {
+  id            String      @id @default(uuid()) @db.Uuid
+  consultorioId String      @map("clinic_id") @db.Uuid
+  correo        String      @unique @map("email") @db.VarChar(254)
+  nombre        String      @map("display_name") @db.VarChar(100)
+  tokenHash     String      @unique @map("token_hash") @db.VarChar(64)
+  venceEn       DateTime    @map("expires_at") @db.Timestamptz(3)
+  consumidaEn   DateTime?   @map("accepted_at") @db.Timestamptz(3)
+  revocadaEn    DateTime?   @map("revoked_at") @db.Timestamptz(3)
+  creadoEn      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  actualizadoEn DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  consultorio   Consultorio @relation(fields: [consultorioId], references: [id], onDelete: Restrict)
+  @@index([consultorioId, creadoEn, id])
+  @@map("professional_invitations")
+}
+
+model PlanComercial {
+  id            String   @id @default(uuid()) @db.Uuid
+  codigo        String   @unique @map("code") @db.VarChar(60)
+  nombre        String   @map("name") @db.VarChar(100)
+  cupoPacientes Int?     @map("patient_limit")
+  modulos       String[] @default([]) @map("modules")
+  creadoEn      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  precios       PrecioComercial[]
+  licencias     Licencia[]
+  @@map("commercial_plans")
+}
+
+model PrecioComercial {
+  id             String             @id @default(uuid()) @db.Uuid
+  planId         String             @map("plan_id") @db.Uuid
+  modalidad      ModalidadComercial  @map("mode")
+  moneda         String             @map("currency") @db.VarChar(3)
+  importeMinor   Int                @map("amount_minor")
+  intervaloMeses Int?               @map("interval_months")
+  plazoDias      Int?               @map("term_days")
+  claveOferta    String             @map("offer_key") @db.VarChar(64)
+  vigenteDesde   DateTime           @map("effective_at") @db.Timestamptz(3)
+  publicadoEn    DateTime?          @map("published_at") @db.Timestamptz(3)
+  creadoEn       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  plan           PlanComercial      @relation(fields: [planId], references: [id], onDelete: Restrict)
+  licencias      Licencia[]
+  @@index([planId, modalidad, moneda, claveOferta, vigenteDesde])
+  @@map("commercial_prices")
+}
+
+model Licencia {
+  id               String       @id @default(uuid()) @db.Uuid
+  consultorioId    String       @map("clinic_id") @db.Uuid
+  planId           String       @map("plan_id") @db.Uuid
+  precioId         String?      @map("price_id") @db.Uuid
+  importeMinor     Int?         @map("amount_minor")
+  moneda           String?      @map("currency") @db.VarChar(3)
+  cupoPacientes    Int?         @map("patient_limit")
+  modulos          String[]     @default([]) @map("modules")
+  referenciaVenta  String?      @unique @map("sale_reference") @db.VarChar(160)
+  motivoCortesia   String?      @map("courtesy_reason") @db.VarChar(500)
+  claveIdempotencia String      @map("idempotency_key") @db.VarChar(128)
+  huellaSolicitud  String       @map("request_fingerprint") @db.VarChar(64)
+  inicio           DateTime     @map("starts_at") @db.Timestamptz(3)
+  fin              DateTime?    @map("ends_at") @db.Timestamptz(3)
+  revocadaEn       DateTime?    @map("revoked_at") @db.Timestamptz(3)
+  version          Int         @default(1)
+  creadoEn         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  actualizadoEn    DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  consultorio      Consultorio @relation(fields: [consultorioId], references: [id], onDelete: Restrict)
+  plan             PlanComercial @relation(fields: [planId], references: [id], onDelete: Restrict)
+  precio           PrecioComercial? @relation(fields: [precioId], references: [id], onDelete: Restrict)
+  @@unique([consultorioId, claveIdempotencia])
+  @@index([consultorioId, inicio, id])
+  @@map("licenses")
 }

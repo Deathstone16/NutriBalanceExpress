@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { esquemaPerfilBase, validarUrlEjecucion } from './database.js';
 
 export const esquemaEntorno = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -12,7 +13,8 @@ export const esquemaEntorno = z.object({
   TRUST_PROXY: z.enum(['none', 'loopback', 'one']).optional(),
   SESSION_COOKIE_SECURE: z.enum(['true', 'false']).transform(valor => valor === 'true').optional(),
   SESSION_COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
-  DATABASE_URL: z.string().startsWith('postgresql://'),
+  DATABASE_PROFILE: esquemaPerfilBase,
+  DATABASE_URL: z.string(),
   SESSION_SECRET: z.string().min(43),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(12),
   CLINIC_TIME_ZONE: z.literal('America/Argentina/Buenos_Aires').default('America/Argentina/Buenos_Aires'),
@@ -21,6 +23,11 @@ export const esquemaEntorno = z.object({
     z.string().regex(/^smtps?:\/\//, 'Usá smtp://usuario:clave@servidor:587 o smtps://usuario:clave@servidor:465.').optional()),
   MAIL_FROM: z.string().trim().min(3).max(200).default('NutriBalance <no-reply@nutribalance.test>'),
 }).superRefine((datos, contexto) => {
+  try {
+    validarUrlEjecucion(datos.DATABASE_URL, datos.DATABASE_PROFILE);
+  } catch (error) {
+    contexto.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: error instanceof Error ? error.message : 'URL de PostgreSQL inválida.' });
+  }
   const cookieSegura = datos.SESSION_COOKIE_SECURE ?? datos.NODE_ENV === 'production';
   if (datos.SESSION_COOKIE_SAME_SITE === 'none' && !cookieSegura) {
     contexto.addIssue({ code: 'custom', path: ['SESSION_COOKIE_SECURE'], message: 'SameSite=none requiere una cookie Secure y acceso HTTPS.' });

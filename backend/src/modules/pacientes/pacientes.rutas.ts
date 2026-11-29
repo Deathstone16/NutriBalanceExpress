@@ -13,6 +13,7 @@ export function crearRutasPacientes(): Router {
   rutas.get('/:patientId', controlador.obtener);
   rutas.post('/', controlador.crear);
   rutas.patch('/:patientId', controlador.actualizar);
+  rutas.patch('/:patientId/active-status', controlador.cambiarEstadoActivo);
   return rutas;
 }
 

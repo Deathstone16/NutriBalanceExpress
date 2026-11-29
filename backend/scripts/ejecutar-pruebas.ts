@@ -1,17 +1,10 @@
 import 'dotenv/config';
-import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import pg from 'pg';
+import { crearEntornoPruebas } from '../src/config/database.js';
 
-const urlPruebas = new URL(process.env.TEST_DATABASE_URL ?? '');
-if (urlPruebas.pathname !== '/nutri_test' || !['localhost', '127.0.0.1'].includes(urlPruebas.hostname)) {
-  throw new Error('Las pruebas destructivas solo admiten una base local llamada nutri_test.');
-}
-const entornoPruebas = {
-  ...process.env, NODE_ENV: 'test', DATABASE_URL: urlPruebas.toString(), SESSION_SECRET: randomBytes(48).toString('base64url'),
-  APP_ORIGIN: 'http://localhost:5173', TRUST_PROXY: 'none', SESSION_COOKIE_SECURE: 'false', SESSION_COOKIE_SAME_SITE: 'lax',
-};
-const urlAdministracion = new URL(urlPruebas); urlAdministracion.pathname = '/postgres';
+const entornoPruebas = crearEntornoPruebas(process.env);
+const urlAdministracion = new URL(entornoPruebas.DATABASE_URL); urlAdministracion.pathname = '/postgres';
 const conexion = new pg.Client({ connectionString: urlAdministracion.toString() });
 try {
   await conexion.connect();

@@ -6,19 +6,17 @@ import { repositorioConsultas } from './consultas.repositorio.js';
 import { presentarConsulta } from './consultas.presentador.js';
 import type { DatosConsulta } from './consultas.esquemas.js';
 
-async function exigirPaciente(id: string) {
-  if (!await baseDatos.paciente.findUnique({ where: { id }, select: { id: true } })) throw recursoNoEncontrado('No se encontró el paciente.');
-}
-export async function registrarConsulta(pacienteId: string, datos: DatosConsulta) {
-  await exigirPaciente(pacienteId);
+export async function registrarConsulta(consultorioId: string, pacienteId: string, datos: DatosConsulta) {
   const consulta = await baseDatos.$transaction(async transaccion => {
-    if (datos.appointmentId) await prepararAtencion(transaccion, datos.appointmentId, pacienteId, datos.date);
+    const paciente = await transaccion.paciente.findUnique({ where: { id: pacienteId, consultorioId }, select: { id: true } });
+    if (!paciente) throw recursoNoEncontrado('No se encontró el paciente.');
+    if (datos.appointmentId) await prepararAtencion(transaccion, consultorioId, datos.appointmentId, pacienteId, datos.date);
     return repositorioConsultas.crear(transaccion, pacienteId, datos);
   });
   return presentarConsulta(consulta);
 }
-export async function listarHistorial(pacienteId: string, pagina: number, tamanio: number) {
-  await exigirPaciente(pacienteId);
-  const [consultas, total] = await repositorioConsultas.listar(pacienteId, pagina, tamanio);
+export async function listarHistorial(consultorioId: string, pacienteId: string, pagina: number, tamanio: number) {
+  const [paciente, consultas, total] = await repositorioConsultas.listar(consultorioId, pacienteId, pagina, tamanio);
+  if (!paciente) throw recursoNoEncontrado('No se encontró el paciente.');
   return { data: consultas.map(presentarConsulta), meta: crearMetadatos(pagina, tamanio, total) };
 }

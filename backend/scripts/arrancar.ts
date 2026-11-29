@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { config } from 'dotenv';
 import pg from 'pg';
+import { validarEntornoLauncher } from '../src/config/database.js';
 import { crearEntornoTunel } from './perfil-tunel.js';
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
@@ -20,15 +21,16 @@ function ejecutar(argumentosNode: string[], entorno: NodeJS.ProcessEnv = process
 if (!existsSync('.env')) ejecutar(['--import', 'tsx', 'scripts/preparar-local.ts', '--solo-entorno']);
 config({ quiet: true });
 const entorno = argumentos.has('--tunel') ? crearEntornoTunel(process.env) : { ...process.env };
+const urlEjecucion = validarEntornoLauncher(entorno);
 // Validar secretos/configuración antes de iniciar una base o modificar su esquema.
 const { esquemaEntorno } = await import('../src/config/entorno.js');
 esquemaEntorno.parse(entorno);
-const urlBase = new URL(entorno.DATABASE_URL!);
+const urlBase = new URL(urlEjecucion);
 const procesos = new Set<ChildProcess>();
 let cerrando = false;
 
 async function baseDisponible() {
-  const conexion = new pg.Client({ connectionString: entorno.DATABASE_URL, connectionTimeoutMillis: 1500 });
+  const conexion = new pg.Client({ connectionString: urlEjecucion, connectionTimeoutMillis: 1500 });
   try { await conexion.connect(); await conexion.query('SELECT 1'); return true; }
   catch (error) {
     // No confundir una contraseña incorrecta con una base apagada.
@@ -82,8 +84,9 @@ try {
     if (!disponible) throw new Error('PostgreSQL no quedó disponible. Revisá el puerto y la configuración local.');
   }
   console.log('Preparando cliente, migraciones y compilación de la API…');
-  ejecutar(['node_modules/prisma/build/index.js', 'generate'], entorno);
-  ejecutar(['node_modules/prisma/build/index.js', 'migrate', 'deploy'], entorno);
+  const entornoPrismaLocal = { ...entorno, DATABASE_MIGRATION_URL: urlEjecucion };
+  ejecutar(['node_modules/prisma/build/index.js', 'generate'], entornoPrismaLocal);
+  ejecutar(['node_modules/prisma/build/index.js', 'migrate', 'deploy'], entornoPrismaLocal);
   // El seed crea únicamente la cuenta ficticia si no existe; nunca cambia contraseñas existentes.
   ejecutar(['--import', 'tsx', 'prisma/seed.ts'], entorno);
   ejecutar(['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json'], entorno);

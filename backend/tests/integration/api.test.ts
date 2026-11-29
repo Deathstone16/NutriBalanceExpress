@@ -4,6 +4,7 @@ import argon2 from 'argon2';
 import { DateTime } from 'luxon';
 import { crearAplicacion } from '../../src/app.js';
 import { baseDatos, cerrarConexiones } from '../../src/database/cliente.js';
+import { validarUrlPruebas } from '../../src/config/database.js';
 import { crearConfiguracionHttp } from '../../src/config/http.js';
 import { esquemaEntorno } from '../../src/config/entorno.js';
 import { crearEntornoTunel, ORIGEN_FRONTEND } from '../../scripts/perfil-tunel.js';
@@ -15,17 +16,14 @@ const nombreProfesional = 'Profesional de integración';
 type AgentePrueba = ReturnType<typeof request.agent>;
 
 function exigirBasePruebas() {
-  const url = process.env.DATABASE_URL;
-  if (!url || !/nutri_test(?:\?|$)/.test(url)) {
-    throw new Error('Las pruebas de integración solo pueden ejecutarse con DATABASE_URL terminada en nutri_test.');
-  }
+  validarUrlPruebas(process.env.DATABASE_URL);
 }
 
-async function credencialesPrivadas(agente: AgentePrueba) {
+async function credencialesPrivadas(agente: AgentePrueba, correo = correoPrueba) {
   const csrf = await agente.get('/api/v1/auth/csrf').expect(200);
   const login = await agente.post('/api/v1/auth/login')
     .set('X-CSRF-Token', csrf.body.csrfToken)
-    .send({ email: correoPrueba, password: clavePrueba })
+    .send({ email: correo, password: clavePrueba })
     .expect(200);
   return { csrfToken: login.body.csrfToken as string, usuario: login.body.user };
 }
@@ -176,6 +174,10 @@ describe('contrato HTTP de NutriTurnos', () => {
       .set('Access-Control-Request-Headers', 'content-type,x-csrf-token').expect(204);
     expect(respuesta.headers['access-control-allow-origin']).toBe(configuracion.origenFrontend);
     expect(respuesta.headers['access-control-allow-credentials']).toBe('true');
+    const rutaProfesional = await request(aplicacion).options('/api/v1/patients')
+      .set('Origin', configuracion.origenFrontend).set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'content-type,x-csrf-token').expect(204);
+    expect(rutaProfesional.headers['access-control-allow-origin']).toBe(configuracion.origenFrontend);
     const otroOrigen = await request(aplicacion).options('/api/v1/auth/login')
       .set('Origin', 'https://no-permitido.example.test').set('Access-Control-Request-Method', 'POST').expect(204);
     expect(otroOrigen.headers['access-control-allow-origin']).not.toBe('https://no-permitido.example.test');
@@ -207,10 +209,91 @@ describe('contrato HTTP de NutriTurnos', () => {
 
   it('rechaza una sesión cuyo vencimiento absoluto pasó aunque la cookie siga presente', async () => {
     const agente = request.agent(crearAplicacion());
-    await credencialesPrivadas(agente);
+    const { csrfToken } = await credencialesPrivadas(agente);
     await baseDatos.$executeRaw`UPDATE sessions SET sess = jsonb_set(sess::jsonb, '{venceEn}', '"2000-01-01T00:00:00Z"'::jsonb)::json WHERE sess::jsonb ? 'usuarioId'`;
     const respuesta = await agente.get('/api/v1/auth/me').expect(401);
     expect(respuesta.body.error.code).toBe('UNAUTHENTICATED');
+    const escritura = await crearPaciente(agente, csrfToken).expect(401);
+    expect(escritura.body.error.code).toBe('UNAUTHENTICATED');
+    expect(await baseDatos.paciente.count()).toBe(0);
+  });
+
+  it('revalida el rol vigente en operaciones profesionales y conserva la sesión propia', async () => {
+    const agente = request.agent(crearAplicacion());
+    const { csrfToken, usuario } = await credencialesPrivadas(agente);
+    const paciente = (await crearPaciente(agente, csrfToken).expect(201)).body;
+    const turno = await crearTurnoPasado(paciente.id, 'confirmed');
+    const consultas = `/api/v1/patients/${paciente.id}/consultations`;
+
+    try {
+      await baseDatos.usuario.update({ where: { id: usuario.id }, data: { rol: 'patient' } });
+      const respuestas = [
+        await agente.get(`/api/v1/patients/${paciente.id}`).expect(403),
+        await agente.get(consultas).expect(403),
+        await agente.get(`/api/v1/appointments/${turno.id}`).expect(403),
+        await crearPaciente(agente, csrfToken).expect(403),
+        await agente.post(consultas).set('X-CSRF-Token', csrfToken)
+          .send({ date: '2020-01-01', reason: 'Control', instructions: 'Prueba' }).expect(403),
+        await agente.patch(`/api/v1/appointments/${turno.id}`).set('X-CSRF-Token', csrfToken)
+          .send({ status: 'cancelled' }).expect(403),
+      ];
+      for (const respuesta of respuestas) {
+        expect(respuesta.body.error).toMatchObject({ code: 'FORBIDDEN', details: [] });
+      }
+      expect(await baseDatos.paciente.count()).toBe(1);
+      expect(await baseDatos.consulta.count()).toBe(0);
+      expect(await baseDatos.turno.findUnique({ where: { id: turno.id } })).toMatchObject({ estado: 'confirmed' });
+
+      const sesion = await agente.get('/api/v1/auth/me').expect(200);
+      expect(sesion.body.user).toEqual({ ...usuario, role: 'patient' });
+      await agente.post('/api/v1/auth/logout').set('X-CSRF-Token', csrfToken).expect(204);
+      await agente.get('/api/v1/auth/me').expect(401);
+    } finally {
+      await baseDatos.usuario.update({ where: { id: usuario.id }, data: { rol: 'professional' } });
+    }
+  });
+
+  it('rechaza sesiones cuyo usuario ya no existe', async () => {
+    const correo = 'cuenta-eliminada@nutri.test';
+    const usuario = await baseDatos.usuario.create({
+      data: { correo, nombreVisible: 'Cuenta de prueba', claveHash: await argon2.hash(clavePrueba) },
+    });
+    const agente = request.agent(crearAplicacion());
+    try {
+      const { csrfToken } = await credencialesPrivadas(agente, correo);
+      await baseDatos.usuario.delete({ where: { id: usuario.id } });
+      const sesion = await agente.get('/api/v1/auth/me').expect(401);
+      expect(sesion.body.error.code).toBe('UNAUTHENTICATED');
+      const escritura = await crearPaciente(agente, csrfToken).expect(401);
+      expect(escritura.body.error.code).toBe('UNAUTHENTICATED');
+      expect(await baseDatos.paciente.count()).toBe(0);
+    } finally {
+      await baseDatos.usuario.deleteMany({ where: { id: usuario.id } });
+    }
+  });
+
+  it('deniega operaciones sin clasificación y conserva el acceso de HEAD de cada lectura', async () => {
+    const agente = request.agent(crearAplicacion());
+    const rutaInexistente = await agente.get('/api/v1/ruta-inexistente').expect(404);
+    const metodoInexistente = await agente.post('/api/v1/availability').expect(404);
+    expect(rutaInexistente.body.error.code).toBe('NOT_FOUND');
+    expect(metodoInexistente.body.error.code).toBe('NOT_FOUND');
+    await agente.head('/api/v1/auth/csrf').expect(200);
+    await agente.head('/api/v1/patients?pageSize=10').expect(401);
+    await credencialesPrivadas(agente);
+    await agente.head('/api/v1/patients?pageSize=10').expect(200);
+    await agente.delete('/api/v1/patients').expect(404);
+  });
+
+  it.each([
+    '/api/v1/appointment-requests',
+    '/api/v1/appointment-requests/confirm-email',
+    '/api/v1/appointment-requests/resend-confirmation',
+  ])('exige CSRF en la mutación pública %s', async (ruta) => {
+    const agente = request.agent(crearAplicacion());
+    await agente.get('/api/v1/auth/csrf').expect(200);
+    const respuesta = await agente.post(ruta).send({}).expect(403);
+    expect(respuesta.body.error.code).toBe('CSRF_INVALID');
   });
 
   it('normaliza textos opcionales vacíos y no cambia el vínculo al repetir cancelación', async () => {

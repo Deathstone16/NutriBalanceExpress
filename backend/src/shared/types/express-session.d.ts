@@ -5,5 +5,7 @@ declare module 'express-session' {
     usuarioId?: string;
     tokenCsrf?: string;
     venceEn?: string;
+    versionUsuario?: number;
+    administradorVerificado?: boolean;
   }
 }

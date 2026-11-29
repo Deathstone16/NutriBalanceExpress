@@ -54,8 +54,12 @@ function esDocumentoDuplicado(error: unknown): boolean {
 export class PacientesServicio {
   constructor(private readonly repositorio: PacientesRepositorio) {}
 
-  async listar(filtros: FiltrosListado) {
-    const pagina = await this.repositorio.listar({
+  cambiarEstadoActivo(consultorioId: string, id: string, active: boolean) {
+    return this.repositorio.cambiarEstadoActivo(consultorioId, id, active);
+  }
+
+  async listar(consultorioId: string, filtros: FiltrosListado) {
+    const pagina = await this.repositorio.listar(consultorioId, {
       busqueda: filtros.q || undefined,
       pagina: filtros.page,
       tamanio: filtros.pageSize,
@@ -66,15 +70,15 @@ export class PacientesServicio {
     };
   }
 
-  async obtener(id: string) {
-    const paciente = await this.repositorio.obtenerPorId(id);
+  async obtener(consultorioId: string, id: string) {
+    const paciente = await this.repositorio.obtenerPorId(consultorioId, id);
     if (!paciente) throw recursoNoEncontrado('No se encontró el paciente.');
     return presentarPaciente(paciente);
   }
 
-  async crear(datos: DatosCreacion) {
+  async crear(consultorioId: string, datos: DatosCreacion) {
     try {
-      return presentarPaciente(await this.repositorio.crear(convertirDatosCreacion(datos)));
+      return presentarPaciente(await this.repositorio.crear(consultorioId, convertirDatosCreacion(datos)));
     } catch (error) {
       if (esDocumentoDuplicado(error)) {
         throw new ErrorAplicacion(409, 'PATIENT_DOCUMENT_EXISTS', 'El documento ya está registrado.');
@@ -83,9 +87,9 @@ export class PacientesServicio {
     }
   }
 
-  async actualizar(id: string, datos: DatosEdicion) {
+  async actualizar(consultorioId: string, id: string, datos: DatosEdicion) {
     try {
-      return presentarPaciente(await this.repositorio.actualizar(id, convertirDatosEdicion(datos)));
+      return presentarPaciente(await this.repositorio.actualizar(consultorioId, id, convertirDatosEdicion(datos)));
     } catch (error) {
       if (esDocumentoDuplicado(error)) {
         throw new ErrorAplicacion(409, 'PATIENT_DOCUMENT_EXISTS', 'El documento ya está registrado.');

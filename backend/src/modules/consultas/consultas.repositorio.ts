@@ -10,8 +10,12 @@ export const repositorioConsultas = {
     pesoKg: datos.weightKg ?? null, alturaCm: datos.heightCm ?? null, cinturaCm: datos.waistCm ?? null,
     indicaciones: datos.instructions,
   } }),
-  listar: (pacienteId: string, pagina: number, tamanio: number) => baseDatos.$transaction([
-    baseDatos.consulta.findMany({ where: { pacienteId }, skip: (pagina - 1) * tamanio, take: tamanio, orderBy: [{ fecha: 'desc' }, { creadoEn: 'desc' }, { id: 'desc' }] }),
-    baseDatos.consulta.count({ where: { pacienteId } }),
-  ]),
+  listar: (consultorioId: string, pacienteId: string, pagina: number, tamanio: number) => {
+    const where: Prisma.ConsultaWhereInput = { pacienteId, paciente: { consultorioId } };
+    return baseDatos.$transaction([
+      baseDatos.paciente.findUnique({ where: { id: pacienteId, consultorioId }, select: { id: true } }),
+      baseDatos.consulta.findMany({ where, skip: (pagina - 1) * tamanio, take: tamanio, orderBy: [{ fecha: 'desc' }, { creadoEn: 'desc' }, { id: 'desc' }] }),
+      baseDatos.consulta.count({ where }),
+    ]);
+  },
 };
